@@ -155,7 +155,8 @@ export function createApp(options = {}) {
   const scan = createScanner({
     store,
     gemini,
-    onFallback: () => log('WARNING', 'Match analysis used local scoring'),
+    onFallback: (reason) =>
+      log('WARNING', 'Match analysis used local scoring', { reason }),
   });
   const digest = (...values) =>
     createHmac('sha256', secret).update(JSON.stringify(values)).digest('hex');

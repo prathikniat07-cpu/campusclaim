@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import { setTimeout as pause } from 'node:timers/promises';
 import { GoogleAuth } from 'google-auth-library';
 import { fail } from './lib/http.js';
 
@@ -342,7 +343,7 @@ export function createGemini({
         generationConfig: {
           temperature: 0.1,
           maxOutputTokens: 400,
-          thinkingConfig: { thinkingBudget: 64 },
+          thinkingConfig: { thinkingBudget: 0 },
           responseMimeType: 'application/json',
           responseSchema: {
             type: 'OBJECT',
@@ -358,22 +359,38 @@ export function createGemini({
       }),
     });
     if (!response.ok) {
-      const error = new Error('Gemini returned HTTP ' + response.status);
-      error.transient = transient.has(response.status);
-      throw error;
+      const retryAfter = response.headers.get('retry-after');
+      const retrySeconds = retryAfter ? Number(retryAfter) : 0;
+      throw Object.assign(new Error('Gemini request failed'), {
+        providerFailure: 'http-' + response.status,
+        transient: transient.has(response.status) && retrySeconds <= 2,
+        retryMs: Math.max(250, retrySeconds * 1000),
+      });
     }
     const payload = await response.json();
     const raw = payload.candidates?.[0]?.content?.parts
-      ?.map((part) => part.text ?? '')
+      ?.filter((part) => !part.thought)
+      .map((part) => part.text ?? '')
       .join('');
-    const data = JSON.parse(raw);
+    let data;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      throw Object.assign(new Error('Gemini response could not be parsed'), {
+        providerFailure: 'invalid-response',
+        transient: true,
+      });
+    }
     if (
-      !Number.isInteger(data.similarity) ||
+      !Number.isInteger(data?.similarity) ||
       data.similarity < 0 ||
       data.similarity > 100 ||
       typeof data.summary !== 'string'
     ) {
-      throw new Error('Gemini returned an invalid match');
+      throw Object.assign(new Error('Gemini returned an invalid match'), {
+        providerFailure: 'invalid-response',
+        transient: true,
+      });
     }
     return {
       similarity: data.similarity,
@@ -391,9 +408,9 @@ export function createGemini({
     try {
       return await call(lost, found, photos);
     } catch (error) {
-      // A single retry absorbs the Cloud Run cold-start / transient
-      // 429-503 class of failure without doubling cost on every request.
-      if (!error.transient) throw error;
+      // Retry once after a brief pause, unless the provider asks for a longer delay.
+      if (!error.transient && error.name !== 'TimeoutError') throw error;
+      await pause(error.retryMs ?? 250);
       return await call(lost, found, photos);
     }
   };
