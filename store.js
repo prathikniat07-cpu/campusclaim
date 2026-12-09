@@ -11,10 +11,21 @@ function createBlobStore(dataset, token) {
   const photoPath = (scope, id) => `${dataset}/photos/${scope}/${id}.webp`;
 
   async function readVersion(scope) {
-    const result = await get(statePath(scope), { ...access, useCache: false });
+    const result = await get(statePath(scope), {
+      ...access,
+      useCache: false,
+      // Compressed reads return weak ETags, which cannot guard an overwrite.
+      headers: { 'accept-encoding': 'identity' },
+    });
     if (!result) return { state: empty(), etag: null };
-    const state = await new Response(result.stream).json();
-    return { state, etag: result.blob.etag };
+    const { etag } = result.blob;
+    if (!etag || etag.startsWith('W/')) {
+      await result.stream?.cancel();
+      throw new Error(
+        'Blob storage did not provide an exact document version.',
+      );
+    }
+    return { state: await new Response(result.stream).json(), etag };
   }
 
   return {
