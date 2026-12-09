@@ -37,7 +37,7 @@ fi
 
 gcloud secrets add-iam-policy-binding "$secret" --project "$project" --member="serviceAccount:$email" --role=roles/secretmanager.secretAccessor --quiet >/dev/null
 gcloud run deploy "$service" --source . --project "$project" --region "$region" \
-  --service-account "$email" --allow-unauthenticated --max-instances 3 \
+  --service-account "$email" --allow-unauthenticated --max-instances 3 --cpu-boost \
   --set-env-vars "CAMPUSCLAIM_GCP_PROJECT=$project,VERTEX_LOCATION=global" \
   --set-secrets "SESSION_SECRET=$secret:latest"
 

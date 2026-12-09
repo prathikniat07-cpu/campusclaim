@@ -639,6 +639,29 @@ h1 {
   background: #e9f0ff;
   color: #244da9;
 }
+.caution {
+  background: #fff0f1;
+  color: #8b1b3f;
+}
+.caution-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  background: #fff0f1;
+  color: #8b1b3f;
+  border: 1px solid #ffd3df;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 650;
+  margin-top: 10px;
+}
+.caution-note .icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
 .stat strong,
 .stat span:not(.stat-icon) {
   display: block;
@@ -761,6 +784,9 @@ h1 {
 }
 .match-top {
   margin-bottom: 5px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
 }
 .match-info h3 {
   font-size: 17px;
@@ -921,6 +947,56 @@ h1 {
   padding: 35px 22px;
   text-align: center;
   font-size: 13px;
+}
+.skeleton-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.skeleton-block {
+  height: 72px;
+  border-radius: 14px;
+}
+.skeleton-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.skeleton-row {
+  height: 58px;
+  border-radius: 12px;
+}
+.skeleton-block,
+.skeleton-row {
+  background: linear-gradient(
+    100deg,
+    #ece7fb 30%,
+    #f6f3ff 48%,
+    #ece7fb 66%
+  );
+  background-size: 250% 100%;
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-block,
+  .skeleton-row {
+    animation: none;
+    background: #ece7fb;
+  }
+}
+@keyframes skeleton-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -50% 0;
+  }
+}
+@media (max-width: 720px) {
+  .skeleton-stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 .empty {
   background: #fff;
@@ -1223,6 +1299,12 @@ fieldset p,
   align-items: center;
   gap: 5px;
 }
+.explanation-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  justify-content: flex-end;
+}
 .explanation h3,
 form h3,
 .pickup h3 {
@@ -1377,6 +1459,12 @@ meter::-moz-meter-bar {
   color: #a0e5b5;
   width: 16px;
   height: 16px;
+}
+.toast.error {
+  background: #4a1324;
+}
+.toast.error .icon {
+  color: #ff9fb6;
 }
 @media (max-width: 1150px) {
   :root {

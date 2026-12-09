@@ -11,8 +11,8 @@
     />
     <link rel="icon" href="/assets/brand.svg?v=3" type="image/svg+xml" />
     <!-- dashboard-startup -->
-    <link rel="stylesheet" href="/styles.css?v=4" data-inline />
-    <script type="module" src="/app.js?v=4"></script>
+    <link rel="stylesheet" href="/styles.css?v=5" data-inline />
+    <script type="module" src="/app.js?v=5"></script>
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
@@ -156,7 +156,13 @@
             </section>
           </div>
           <div id="content" aria-busy="true">
-            <p class="loading" role="status">Connecting to your workspace…</p>
+            <p class="visually-hidden" role="status">Connecting to your workspace…</p>
+            <div class="skeleton-stats" aria-hidden="true">
+              <span class="skeleton-block"></span><span class="skeleton-block"></span><span class="skeleton-block"></span><span class="skeleton-block"></span>
+            </div>
+            <div class="skeleton-rows" aria-hidden="true">
+              <span class="skeleton-row"></span><span class="skeleton-row"></span><span class="skeleton-row"></span>
+            </div>
           </div>
         </div>
       </main>

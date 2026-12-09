@@ -1,3 +1,19 @@
+import {
+  html,
+  icon,
+  icons,
+  displayTime,
+  empty,
+  badge,
+  picture,
+  stat,
+  statuses,
+  reportRows,
+  matchCard,
+  sectionHeading,
+} from './components.js';
+import { initMotion } from './motion.js';
+
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const content = $('#content');
 const dialog = $('#dialog');
@@ -9,47 +25,6 @@ const navigation = [
   ['matches', 'Matches', 'scan-line'],
   ['inbox', 'Inbox', 'bell'],
 ];
-const categoryIcon = {
-  Bags: 'backpack',
-  Electronics: 'headphones',
-  Keys: 'key-round',
-  Accessories: 'glasses',
-  'Books & stationery': 'book-open',
-  Other: 'package',
-};
-const statuses = {
-  suggested: 'Ready to verify',
-  verified: 'Pickup ready',
-  recovered: 'Recovered',
-  unavailable: 'Claimed elsewhere',
-};
-const html = (value) =>
-  String(value ?? '').replace(
-    /[&<>"']/g,
-    (char) =>
-      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[
-        char
-      ],
-  );
-const icon = (name, className = '') =>
-  `<svg class="icon ${className}" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="/assets/icons.svg#${name}"></use></svg>`;
-const icons = (root) =>
-  root.querySelectorAll('[data-icon]').forEach((element) => {
-    if (!element.querySelector('svg'))
-      element.insertAdjacentHTML('afterbegin', icon(element.dataset.icon));
-  });
-const shortDate = new Intl.DateTimeFormat('en-IN', {
-  day: 'numeric',
-  month: 'short',
-  timeZone: 'Asia/Kolkata',
-});
-const shortTime = new Intl.DateTimeFormat('en-IN', {
-  hour: 'numeric',
-  minute: '2-digit',
-  timeZone: 'Asia/Kolkata',
-});
-const displayTime = (value) =>
-  shortDate.format(new Date(value)) + ', ' + shortTime.format(new Date(value));
 const setting = () => {
   try {
     return localStorage.getItem('campusclaim-mode') === 'live'
@@ -92,9 +67,14 @@ async function api(path, body) {
   return result;
 }
 
-function toast(message) {
+function toast(message, type = 'success') {
   const el = $('#toast');
-  el.innerHTML = icon('circle-check') + '<span>' + html(message) + '</span>';
+  el.className = 'toast' + (type === 'error' ? ' error' : '');
+  el.innerHTML =
+    icon(type === 'error' ? 'circle-alert' : 'circle-check') +
+    '<span>' +
+    html(message) +
+    '</span>';
   el.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('show'), 4200);
@@ -128,10 +108,6 @@ async function refresh({ quiet = false } = {}) {
   }
 }
 
-function empty(name, title, description, button = '') {
-  return `<div class="empty"><span>${icon(name)}</span><h3>${title}</h3><p>${description}</p>${button}</div>`;
-}
-
 function navContent() {
   const unread = data.matches.filter(
     (match) => match.lost.mine && !match.read,
@@ -156,18 +132,6 @@ function navContent() {
   );
 }
 
-function badge(label, color) {
-  return `<span class="badge ${color}">${html(label)}</span>`;
-}
-
-function picture(report) {
-  const title = html(report.title);
-  const placeholder = (message, hidden = false) =>
-    `<span class="item-placeholder" role="img" aria-label="${message}: ${title}"${hidden ? ' hidden' : ''}>${icon(categoryIcon[report.category] ?? 'package')}</span>`;
-  if (!report.image) return placeholder('No photo supplied');
-  return `<img data-item-photo decoding="async" src="${html(report.image)}" alt="${title}">${placeholder('Photo unavailable', true)}`;
-}
-
 document.addEventListener(
   'error',
   (event) => {
@@ -177,54 +141,6 @@ document.addEventListener(
   },
   true,
 );
-
-function stat(symbol, color, value, label) {
-  return `<article class="stat"><span class="stat-icon ${color}">${icon(symbol)}</span><div><strong>${value}</strong><span>${label}</span></div></article>`;
-}
-
-function reportRows(reports) {
-  if (!reports.length)
-    return empty(
-      'clipboard-list',
-      'No reports here yet',
-      'Create a report to start looking for a match.',
-    );
-  return `<div class="report-list">${reports
-    .map(
-      (report) => `
-    <button class="report-row" data-report="${html(report.id)}">
-      <span class="report-thumb">${picture(report)}</span>
-      <span class="report-title"><strong>${html(report.title)}</strong><small>${icon('map-pin')}${html(report.location)}</small></span>
-      ${badge(report.type === 'lost' ? 'Lost' : 'Found', report.type === 'lost' ? 'orange' : 'green')}
-      <span class="report-time">${displayTime(report.when)}</span>
-      ${icon('chevron-right', 'row-arrow')}
-    </button>`,
-    )
-    .join('')}</div>`;
-}
-
-function matchCard(match) {
-  return `<article class="match-card">
-    <div class="match-image">${picture(match.found)}
-      <span class="score-badge">${icon('sparkles')}${match.score}% match</span>
-    </div>
-    <div class="match-info">
-      <div class="match-top">${badge(statuses[match.status], match.status === 'verified' || match.status === 'recovered' ? 'green' : 'purple')}</div>
-      <h3>${html(match.found.title)}</h3>
-      <p class="item-meta">${icon('map-pin')}${html(match.found.location)}<span>·</span>${displayTime(match.found.when)}</p>
-      <div class="signals">${match.evidence
-        .slice(0, 2)
-        .map((line) => '<span>' + icon('check') + html(line) + '</span>')
-        .join('')}</div>
-      <button class="button subtle match-button" data-match="${html(match.id)}">${match.status === 'suggested' ? 'Review match' : 'View details'}${icon('arrow-right')}</button>
-    </div>
-  </article>`;
-}
-
-function sectionHeading(title, description, target, link) {
-  return `<div class="section-heading"><div><h2>${title}</h2><p>${description}</p></div>
-  ${target ? `<a class="text-link" href="#${target}">${link}${icon('arrow-right')}</a>` : ''}</div>`;
-}
 
 function overview() {
   const lost = data.reports.filter(
@@ -326,25 +242,19 @@ function render(quiet = false) {
     return;
   }
   renderPending = false;
-  revealObserver?.disconnect();
   content.innerHTML = {
     overview,
     reports: reportsPage,
     matches: matchesPage,
     inbox: inboxPage,
   }[page]();
-  if (!quiet && !motionOff.matches) {
-    for (const element of content.querySelectorAll(
-      '.stat, .suggested, .activity, .matches-grid .match-card',
-    )) {
-      revealObserver?.observe(element);
-    }
-  }
+  motion.observe(content, !quiet);
   content.setAttribute('aria-busy', 'false');
 }
 
 function navigate() {
   const requested = location.hash.slice(1);
+  if (requested === 'main') return;
   page = navigation.some(([id]) => id === requested) ? requested : 'overview';
   hero.hidden = page !== 'overview';
   $('#hero-demo').hidden = workspace !== 'demo';
@@ -446,9 +356,10 @@ function matchDialog(match) {
         )
         .join('')}
     </div>
-    <section class="explanation"><div class="explanation-head"><h3>${icon('sparkles')} Match evidence</h3>${badge(match.method, 'purple')}</div>
+    <section class="explanation"><div class="explanation-head"><h3>${icon('sparkles')} Match evidence</h3><span class="explanation-badges">${badge(match.method, 'purple')}${match.caution ? badge('Needs a closer look', 'caution') : ''}</span></div>
       <meter min="0" max="100" value="${match.score}" aria-label="Match strength"></meter>
-      <ul>${match.evidence.map((line) => '<li>' + icon('check') + html(line) + '</li>').join('')}</ul></section>
+      <ul>${match.evidence.map((line) => '<li>' + icon('check') + html(line) + '</li>').join('')}</ul>
+      ${match.caution ? `<p class="caution-note">${icon('circle-alert')}The AI reviewer flagged a possible conflicting detail — double-check the evidence above before relying on this score alone.</p>` : ''}</section>
     ${
       match.status === 'suggested'
         ? `<form id="verify-form">
@@ -610,7 +521,7 @@ document.addEventListener('click', async (event) => {
       await refresh();
       toast('Inbox marked as read.');
     } catch (error) {
-      toast(error.message);
+      toast(error.message, 'error');
       button.disabled = false;
     }
   }
@@ -727,7 +638,7 @@ dialog.addEventListener('submit', async (event) => {
         );
         $('input', nextForm).focus();
       } else {
-        toast('No verification tries left for this match.');
+        toast('No verification tries left for this match.', 'error');
       }
       await refresh();
     } else {
@@ -738,85 +649,7 @@ dialog.addEventListener('submit', async (event) => {
   }
 });
 
-const motionOff = matchMedia('(prefers-reduced-motion: reduce)');
-const revealObserver =
-  'IntersectionObserver' in window
-    ? new IntersectionObserver(
-        (entries, observer) => {
-          for (const entry of entries) {
-            if (!entry.isIntersecting) continue;
-            entry.target.classList.add('revealed');
-            observer.unobserve(entry.target);
-          }
-        },
-        { threshold: 0.16 },
-      )
-    : null;
-
-const radar = $('.radar', hero);
-const sweep = $('.radar-sweep', radar);
-let radarSweep;
-function playSweep() {
-  if (motionOff.matches || radarSweep?.playState === 'running') return;
-  radarSweep = sweep.animate(
-    [{ transform: 'rotate(-114deg)' }, { transform: 'rotate(246deg)' }],
-    { duration: 1_650, easing: 'linear' },
-  );
-}
-
-if ('IntersectionObserver' in window) {
-  const sweepObserver = new IntersectionObserver(
-    ([entry]) => {
-      if (entry.isIntersecting) playSweep();
-      else radarSweep?.cancel();
-    },
-    { threshold: 0.3 },
-  );
-  sweepObserver.observe(radar);
-}
-radar.addEventListener('pointerenter', playSweep);
-
-let tiltFrame = 0;
-let radarWidth;
-let radarHeight;
-let pointerX;
-let pointerY;
-const radarSize = new ResizeObserver(([entry]) => {
-  radarWidth = entry.contentRect.width;
-  radarHeight = entry.contentRect.height;
-});
-radarSize.observe(radar);
-radar.addEventListener('pointermove', (event) => {
-  if (
-    motionOff.matches ||
-    event.pointerType !== 'mouse' ||
-    !radarWidth ||
-    !radarHeight
-  )
-    return;
-  pointerX = event.offsetX / radarWidth - 0.5;
-  pointerY = event.offsetY / radarHeight - 0.5;
-  if (tiltFrame) return;
-  tiltFrame = requestAnimationFrame(() => {
-    tiltFrame = 0;
-    radar.classList.add('tilting');
-    radar.style.setProperty('--tilt-x', -pointerY * 22 + 'deg');
-    radar.style.setProperty('--tilt-y', pointerX * 28 + 'deg');
-  });
-});
-function resetRadar() {
-  cancelAnimationFrame(tiltFrame);
-  tiltFrame = 0;
-  radar.classList.remove('tilting');
-  radar.style.removeProperty('--tilt-x');
-  radar.style.removeProperty('--tilt-y');
-}
-radar.addEventListener('pointerleave', resetRadar);
-radar.addEventListener('pointercancel', resetRadar);
-motionOff.addEventListener('change', () => {
-  radarSweep?.cancel();
-  resetRadar();
-});
+const motion = initMotion(hero);
 
 window.addEventListener('hashchange', navigate);
 icons(document);

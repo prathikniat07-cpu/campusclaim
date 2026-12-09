@@ -8,13 +8,25 @@
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env server.js",
-    "test": "node --test"
+    "test": "node --test test/*.test.js",
+    "build": "node scripts/build.js",
+    "test:e2e": "node test/browser-smoke.js"
   },
   "dependencies": {
     "@google-cloud/firestore": "^8.0.0",
+    "@vercel/blob": "^2.9.0",
     "compression": "^1.8.2",
     "express": "^5.1.0",
     "google-auth-library": "^10.0.0",
     "sharp": "^0.35.6"
+  },
+  "devDependencies": {
+    "axe-core": "^4.14.1",
+    "playwright": "^1.65.2"
+  },
+  "overrides": {
+    "@vercel/cli-config": {
+      "zod": "4.6.7"
+    }
   }
 }

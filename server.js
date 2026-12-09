@@ -1,7 +1,6 @@
 import express from 'express';
 import compression from 'compression';
 import {
-  createHash,
   createHmac,
   randomBytes,
   randomInt,
@@ -13,70 +12,43 @@ import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStore } from './store.js';
 import {
-  compare,
+  errorResponse,
+  fail,
+  readText as text,
+  validMatchId,
+  validReportId,
+  validateApiRequest,
+  validateBody,
+  workspaceMode as mode,
+} from './lib/http.js';
+import {
+  homePage,
+  publicDir,
+  samplePhoto,
+  scriptHash,
+  styleHash,
+} from './lib/site.js';
+import { createScanner } from './lib/scan.js';
+import { createDemoFixtures } from './lib/fixtures.js';
+import { matchView, reportView } from './lib/views.js';
+import {
+  answerKey,
   createGemini,
   normalize,
-  photoFeatures,
   preparePhoto,
-  shortlist,
 } from './matching.js';
 
-const publicDir = fileURLToPath(new URL('./public/', import.meta.url));
-// Start loading workspace data before parsing the stylesheet or full app module.
-const startupScript = `(() => {
-  let mode = 'demo';
-  try {
-    if (localStorage.getItem('campusclaim-mode') === 'live') mode = 'live';
-  } catch {}
-  const result = fetch('/api/dashboard?mode=' + mode, { signal: AbortSignal.timeout(8000) })
-    .then((response) => response.ok ? response.json() : null)
-    .catch(() => null);
-  window.campusclaimStartup = { mode, result };
-})();`;
-const stylesheet = readFileSync(
-  new URL('./public/styles.css', import.meta.url),
-  'utf8',
-);
-const hash = (source) => createHash('sha256').update(source).digest('base64');
-const styleHash = hash(stylesheet);
-const scriptHash = hash(startupScript);
-const homePage = readFileSync(
-  new URL('./public/index.html', import.meta.url),
-  'utf8',
-)
-  .replace(
-    '<!-- dashboard-startup -->',
-    () => '<script>' + startupScript + '</script>',
-  )
-  .replace(
-    /<link[^>]+data-inline[^>]*>/,
-    () => '<style>' + stylesheet + '</style>',
-  );
-const sampleAssets = {
-  backpack: new URL('./public/assets/backpack.webp', import.meta.url),
-  'backpack-lost': new URL(
-    './public/assets/backpack-lost.webp',
-    import.meta.url,
-  ),
-  'backpack-sports': new URL(
-    './public/assets/backpack-sports.webp',
-    import.meta.url,
-  ),
-  'sample-keys': new URL('./public/assets/sample-keys.webp', import.meta.url),
-  'sample-glasses': new URL(
-    './public/assets/sample-glasses.webp',
-    import.meta.url,
-  ),
-};
-const samplePhotos = {};
-for (const [name, path] of Object.entries(sampleAssets)) {
-  const bytes = readFileSync(path);
-  samplePhotos[name] = { bytes, features: await photoFeatures(bytes) };
+// Cloud Run (and Cloud Logging generally) parses a JSON stdout/stderr line
+// with a "severity" field into a structured, filterable, alertable log
+// entry; plain text just becomes an opaque TextPayload. Locally there's no
+// log viewer doing that parsing, so keep it human-readable there instead.
+const structuredLogs = Boolean(process.env.K_SERVICE || process.env.VERCEL);
+function log(severity, message, fields = {}) {
+  const sink = severity === 'ERROR' ? console.error : console.log;
+  if (structuredLogs) sink(JSON.stringify({ severity, message, ...fields }));
+  else sink('[' + severity + ']', message, fields);
 }
-function samplePhoto(name) {
-  // The original fixture used a boolean reference to its only photo.
-  return samplePhotos[name === true ? 'backpack' : name];
-}
+
 const hour = 3_600_000;
 const categories = [
   'Bags',
@@ -99,16 +71,11 @@ const pickupPoints = [
   'Main Gate Security',
   'Library Reception',
 ];
-const mode = (req) => (req.query.mode === 'live' ? 'live' : 'demo');
-const fail = (status, message) => {
-  throw Object.assign(new Error(message), { status });
-};
 const equals = (a, b) =>
   a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const normalizeAnswer = (value) =>
   normalize(value).replace(/^(?:a|an|the) /, '');
 const iso = (timestamp) => new Date(timestamp).toISOString();
-const pairId = (lost, found) => lost.id + '_' + found.id;
 
 function persistentSecret(directory) {
   if (process.env.SESSION_SECRET) return process.env.SESSION_SECRET;
@@ -159,16 +126,22 @@ export function createApp(options = {}) {
     options.directory ?? resolve(process.env.DATA_DIR ?? '.data');
   const project = process.env.CAMPUSCLAIM_GCP_PROJECT;
   const credentials = googleCredentials();
-  if (process.env.VERCEL && !options.store && (!project || !credentials)) {
+  const blobToken = process.env.BLOB_READ_WRITE_TOKEN;
+  if (
+    process.env.VERCEL &&
+    !options.store &&
+    !(project ? credentials : blobToken)
+  ) {
     throw new Error(
-      'Configure CAMPUSCLAIM_GCP_PROJECT and GOOGLE_CLOUD_CREDENTIALS_JSON for persistent storage on Vercel.',
+      'Connect a private Vercel Blob store or configure Firestore for persistent storage.',
     );
   }
   const secret = options.secret ?? persistentSecret(directory);
   if (Buffer.byteLength(secret) < 32)
     throw new Error('SESSION_SECRET must be at least 32 bytes.');
   const store =
-    options.store ?? createStore({ project, credentials, directory });
+    options.store ??
+    createStore({ project, credentials, blobToken, directory });
   const gemini =
     options.gemini ??
     createGemini({
@@ -178,8 +151,14 @@ export function createApp(options = {}) {
       model: process.env.GEMINI_MODEL,
       location: process.env.VERTEX_LOCATION,
     });
+  const scan = createScanner({
+    store,
+    gemini,
+    onFallback: () => log('WARNING', 'Match analysis used local scoring'),
+  });
   const digest = (...values) =>
     createHmac('sha256', secret).update(JSON.stringify(values)).digest('hex');
+  const { sampleLost, seed } = createDemoFixtures(digest);
   const app = express();
   app.disable('x-powered-by');
   app.use((req, res, next) => {
@@ -191,17 +170,38 @@ export function createApp(options = {}) {
     });
     next();
   });
-  app.get('/healthz', (_req, res) =>
-    res.json({
-      ok: true,
+  let probeExpires = 0;
+  let storageProbe;
+  function storeHealthy() {
+    if (store.kind === 'Local file') return true;
+    if (Date.now() >= probeExpires) {
+      probeExpires = Date.now() + 30_000;
+      storageProbe = store.read('healthz-probe').then(
+        () => true,
+        () => {
+          log('ERROR', 'Storage health probe failed');
+          return false;
+        },
+      );
+    }
+    return storageProbe;
+  }
+  app.get('/healthz', async (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const healthy = await storeHealthy();
+    res.status(healthy ? 200 : 503).json({
+      ok: healthy,
       storage: store.kind,
       geminiConfigured: Boolean(gemini),
-    }),
-  );
+      uptimeSeconds: Math.round(process.uptime()),
+    });
+  });
   app.use('/api', (req, res, next) => {
     res.set('Cache-Control', 'no-store');
-    if (req.method === 'POST' && !req.is('application/json'))
-      return next(Object.assign(new Error('Expected JSON.'), { status: 415 }));
+    validateApiRequest(
+      req,
+      Boolean(process.env.K_SERVICE || process.env.VERCEL),
+    );
     const token = req.headers.cookie?.match(
       /(?:^|;\s*)cc_session=([a-f0-9]{32})\.([a-f0-9]{64})(?:;|$)/,
     );
@@ -222,118 +222,6 @@ export function createApp(options = {}) {
   });
   app.use('/api', express.json({ limit: '3mb' }));
 
-  function sampleReports(owner) {
-    const now = Date.now();
-    const sample = ({
-      id,
-      type = 'found',
-      title,
-      description,
-      location,
-      ago,
-      category = 'Bags',
-      image,
-      question,
-      answer,
-    }) => ({
-      id,
-      type,
-      title,
-      description,
-      location,
-      category,
-      when: iso(now - ago * 60_000),
-      created: iso(now - ago * 60_000),
-      owner: type === 'lost' ? owner : 'demo-campus-desk',
-      ...(image && { seedImage: image, features: samplePhoto(image).features }),
-      ...(question && {
-        question,
-        proof: digest('proof', id, normalizeAnswer(answer)),
-        pickup: 'Library Reception',
-      }),
-    });
-    return [
-      sample({
-        id: 'sample-library',
-        title: 'Black laptop backpack',
-        description:
-          'Charcoal black laptop backpack with green zipper pulls and side buckles.',
-        location: 'Central Library',
-        ago: 35,
-        image: 'backpack',
-        question: 'What is attached to the inner key loop?',
-        answer: 'red astronaut keychain',
-      }),
-      sample({
-        id: 'sample-sports',
-        title: 'Black school backpack',
-        description:
-          'Black backpack with blue zipper pulls and a striped front pocket.',
-        location: 'Sports Complex',
-        ago: 54,
-        image: 'backpack-sports',
-        question: 'What word is written inside the front pocket?',
-        answer: 'orbit',
-      }),
-      sample({
-        id: 'sample-keys',
-        title: 'Keys with blue tag',
-        description: 'Three keys with a blue tag.',
-        location: 'Academic Block',
-        ago: 90,
-        category: 'Keys',
-        image: 'sample-keys',
-        question: 'What shape is the keyring?',
-        answer: 'hexagon',
-      }),
-      sample({
-        id: 'sample-glasses',
-        title: 'Round reading glasses',
-        description: 'Dark round frames in a soft case.',
-        location: 'Student Cafeteria',
-        ago: 185,
-        category: 'Accessories',
-        image: 'sample-glasses',
-        question: 'What pattern lines the case?',
-        answer: 'red stars',
-      }),
-    ];
-  }
-
-  function sampleLost(owner) {
-    return {
-      id: 'sample-lost',
-      type: 'lost',
-      title: 'Black laptop backpack',
-      description:
-        'Charcoal black laptop backpack with green zipper pulls and side buckles.',
-      category: 'Bags',
-      location: 'Central Library',
-      when: iso(Date.now() - 70 * 60_000),
-      created: iso(Date.now()),
-      owner,
-      seedImage: 'backpack-lost',
-      features: samplePhoto('backpack-lost').features,
-    };
-  }
-
-  function seed(state, owner, withLost) {
-    state.reports = Object.fromEntries(
-      sampleReports(owner).map((report) => [report.id, report]),
-    );
-    state.matches = {};
-    if (!withLost) return;
-    const lost = sampleLost(owner);
-    state.reports[lost.id] = lost;
-    for (const found of [
-      state.reports['sample-library'],
-      state.reports['sample-sports'],
-    ]) {
-      const id = pairId(lost, found);
-      state.matches[id] = createMatch(id, lost, found, compare(lost, found));
-    }
-  }
-
   async function read(req) {
     const state = await store.read(req.scope);
     if (mode(req) === 'live' || Object.keys(state.reports).length) return state;
@@ -341,84 +229,6 @@ export function createApp(options = {}) {
       if (!Object.keys(current.reports).length) seed(current, req.owner, true);
       return current;
     });
-  }
-
-  function reportView(report, req) {
-    // Existing demo sessions may predate the keys and glasses photos.
-    const legacySamplePhoto =
-      report.owner === 'demo-campus-desk' &&
-      ['sample-keys', 'sample-glasses'].includes(report.id)
-        ? report.id
-        : null;
-    const photo =
-      report.seedImage === true
-        ? 'backpack'
-        : report.seedImage || legacySamplePhoto;
-    return {
-      id: report.id,
-      type: report.type,
-      title: report.title,
-      description: report.description,
-      category: report.category,
-      location: report.location,
-      when: report.when,
-      created: report.created,
-      mine: report.owner === req.owner,
-      status: report.recovered
-        ? 'Recovered'
-        : report.reserved
-          ? 'Pickup ready'
-          : 'Open',
-      image: photo
-        ? '/assets/' + photo + '.webp'
-        : report.features
-          ? '/api/photos/' + report.id + '?mode=' + mode(req)
-          : null,
-    };
-  }
-
-  function matchView(match, state, req) {
-    const lost = state.reports[match.lost];
-    const found = state.reports[match.found];
-    const isOwner = lost.owner === req.owner;
-    const verified = ['verified', 'recovered'].includes(match.status);
-    const stateName =
-      match.status === 'suggested' &&
-      ((lost.reserved && lost.reserved !== match.id) ||
-        (found.reserved && found.reserved !== match.id))
-        ? 'unavailable'
-        : match.status;
-    return {
-      id: match.id,
-      lost: reportView(lost, req),
-      found: reportView(found, req),
-      status: stateName,
-      score: match.score,
-      evidence: match.evidence,
-      method: match.method,
-      created: match.created,
-      read: Boolean(match.read),
-      attempts: found.verification?.[lost.owner] ?? match.attempts,
-      question:
-        isOwner && stateName === 'suggested' ? found.question : undefined,
-      pickup: verified ? found.pickup : undefined,
-      code: verified && isOwner ? match.code : undefined,
-      canHandover:
-        match.status === 'verified' &&
-        (found.owner === req.owner || mode(req) === 'demo'),
-    };
-  }
-
-  function createMatch(id, lost, found, signals) {
-    return {
-      id,
-      lost: lost.id,
-      found: found.id,
-      ...signals,
-      status: 'suggested',
-      attempts: 0,
-      created: iso(Date.now()),
-    };
   }
 
   function charge(state, owner, key, limit) {
@@ -431,71 +241,6 @@ export function createApp(options = {}) {
     if (record.count >= limit)
       fail(429, 'You’ve reached the limit for now. Try again in an hour.');
     state.limits[id] = { ...record, count: record.count + 1 };
-  }
-
-  async function scan(req, report, current) {
-    if (report.reserved || report.recovered) return 0;
-    const candidates = shortlist(
-      report,
-      Object.values(current.reports).filter(
-        (item) => item.owner !== report.owner,
-      ),
-    );
-    const pairs = candidates
-      .map((candidate) => {
-        const [lost, found] =
-          report.type === 'lost' ? [report, candidate] : [candidate, report];
-        return { lost, found, id: pairId(lost, found) };
-      })
-      .filter(({ id }) => !current.matches[id])
-      .slice(0, 3);
-    if (!pairs.length) return 0;
-    const matches = await Promise.all(
-      pairs.map(async ({ lost, found, id }) => {
-        let ai;
-        if (gemini) {
-          try {
-            const photos = await Promise.all(
-              [lost, found].map((item) =>
-                item.seedImage
-                  ? samplePhoto(item.seedImage).bytes
-                  : item.features
-                    ? store.photo(req.scope, item.id)
-                    : null,
-              ),
-            );
-            ai = await gemini(lost, found, photos);
-          } catch (error) {
-            console.warn('Match analysis used local scoring:', error.message);
-          }
-        }
-        return createMatch(id, lost, found, compare(lost, found, ai));
-      }),
-    );
-    return store.update(req.scope, (state) => {
-      let count = 0;
-      for (const match of matches) {
-        const lost = state.reports[match.lost];
-        const found = state.reports[match.found];
-        if (
-          !lost ||
-          !found ||
-          lost.reserved ||
-          found.reserved ||
-          state.matches[match.id]
-        )
-          continue;
-        if (
-          lost.created !== current.reports[match.lost]?.created ||
-          found.created !== current.reports[match.found]?.created
-        )
-          continue;
-        if (match.score < 48) continue;
-        state.matches[match.id] = match;
-        count++;
-      }
-      return count;
-    });
   }
 
   app.get('/api/dashboard', async (req, res) => {
@@ -531,6 +276,7 @@ export function createApp(options = {}) {
   });
 
   app.get('/api/photos/:id', async (req, res) => {
+    if (!validReportId(req.params.id)) fail(404, 'Photo unavailable.');
     const state = await read(req);
     const report = Object.hasOwn(state.reports, req.params.id)
       ? state.reports[req.params.id]
@@ -553,15 +299,19 @@ export function createApp(options = {}) {
     res.type('webp').send(Buffer.from(bytes));
   });
 
-  function text(body, key, label, min, max) {
-    const value = typeof body[key] === 'string' ? body[key].trim() : '';
-    if (value.length < min || value.length > max)
-      fail(400, label + ' must be ' + min + '–' + max + ' characters.');
-    return value;
-  }
-
   app.post('/api/reports', async (req, res) => {
-    const body = req.body ?? {};
+    const body = validateBody(req.body, [
+      'type',
+      'title',
+      'description',
+      'category',
+      'location',
+      'when',
+      'photo',
+      'question',
+      'answer',
+      'pickup',
+    ]);
     const type = body.type;
     if (!['found', 'lost'].includes(type)) fail(400, 'Choose a report type.');
     const title = text(body, 'title', 'Item name', 3, 60);
@@ -571,7 +321,11 @@ export function createApp(options = {}) {
       !locations.includes(body.location)
     )
       fail(400, 'Choose a category and campus location.');
-    const when = Date.parse(body.when);
+    const when =
+      typeof body.when === 'string' &&
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(body.when)
+        ? Date.parse(body.when)
+        : NaN;
     if (
       !Number.isFinite(when) ||
       when > Date.now() + 0.25 * hour ||
@@ -592,20 +346,27 @@ export function createApp(options = {}) {
     };
     if (type === 'found') {
       report.question = text(body, 'question', 'Ownership question', 10, 160);
-      const answer = normalizeAnswer(
-        text(body, 'answer', 'Private answer', 3, 90),
-      );
+      const rawAnswer = text(body, 'answer', 'Private answer', 3, 90);
+      const answer = normalizeAnswer(rawAnswer);
+      const key = answerKey(rawAnswer);
       if (
         answer.length < 3 ||
-        normalize(report.question).includes(answer) ||
-        normalize(description).includes(answer) ||
-        normalize(title).includes(answer)
+        !key ||
+        [report.question, description, title].some((field) => {
+          const publicWords = new Set(normalize(field).split(' '));
+          return key.split(' ').every((word) => publicWords.has(word));
+        })
       )
         fail(
           400,
           'Keep the private answer out of the question and public item details.',
         );
-      report.proof = digest('proof', id, answer);
+      // Hashing the sorted set of significant words (not the raw phrase)
+      // lets a claimant answer in their own words — reordered, with an
+      // article added, or with a stray connector word — without weakening
+      // the check: every meaningful word must still be present.
+      report.proof = digest('proof', id, key);
+      report.proofVersion = 2;
       if (!pickupPoints.includes(body.pickup))
         fail(400, 'Choose a staffed pickup point.');
       report.pickup = body.pickup;
@@ -626,24 +387,27 @@ export function createApp(options = {}) {
     );
     let added = 0;
     try {
-      added = await scan(req, report, state);
-    } catch (error) {
-      console.error('Automatic scan could not finish:', error.message);
+      added = await scan(req.scope, report, state);
+    } catch {
+      log('ERROR', 'Automatic scan could not finish');
     }
     res.status(201).json({ report: reportView(report, req), added });
   });
 
   app.post('/api/reports/:id/scan', async (req, res) => {
+    validateBody(req.body);
+    if (!validReportId(req.params.id)) fail(404, 'Report unavailable.');
     const current = await read(req);
     const report = current.reports[req.params.id];
     if (report?.owner !== req.owner) fail(404, 'Report unavailable.');
     await store.update(req.scope, (state) =>
       charge(state, req.owner, 'scan', 8),
     );
-    res.json({ added: await scan(req, report, current) });
+    res.json({ added: await scan(req.scope, report, current) });
   });
 
   app.post('/api/demo', async (req, res) => {
+    validateBody(req.body);
     if (mode(req) !== 'demo') fail(404, 'Demo unavailable.');
     const current = await store.update(req.scope, (state) => {
       charge(state, req.owner, 'demo', 15);
@@ -652,11 +416,12 @@ export function createApp(options = {}) {
       state.reports[lost.id] = lost;
       return state;
     });
-    await scan(req, current.reports['sample-lost'], current);
+    await scan(req.scope, current.reports['sample-lost'], current);
     res.json({ sample: 'sample-lost' });
   });
 
   app.post('/api/inbox/read', async (req, res) => {
+    validateBody(req.body);
     await read(req);
     await store.update(req.scope, (state) => {
       for (const match of Object.values(state.matches)) {
@@ -667,8 +432,13 @@ export function createApp(options = {}) {
   });
 
   app.post('/api/matches/:id/verify', async (req, res) => {
-    const response = normalizeAnswer(
-      text(req.body ?? {}, 'answer', 'Answer', 2, 90),
+    if (!validMatchId(req.params.id)) fail(404, 'Match unavailable.');
+    const answer = text(
+      validateBody(req.body, ['answer']),
+      'answer',
+      'Answer',
+      2,
+      90,
     );
     const result = await store.update(req.scope, (state) => {
       const match = state.matches[req.params.id];
@@ -686,7 +456,15 @@ export function createApp(options = {}) {
       charge(state, found.id, 'verify-item', 18);
       found.verification[req.owner] = attempts + 1;
       match.attempts = attempts + 1;
-      if (!equals(digest('proof', found.id, response), found.proof))
+      const answerHash = digest('proof', found.id, answerKey(answer));
+      const legacyHash =
+        found.proofVersion === 2
+          ? null
+          : digest('proof', found.id, normalizeAnswer(answer));
+      if (
+        !equals(answerHash, found.proof) &&
+        !(legacyHash && equals(legacyHash, found.proof))
+      )
         return { remaining: 3 - match.attempts };
       match.status = 'verified';
       match.code = String(randomInt(100000, 1000000));
@@ -699,7 +477,8 @@ export function createApp(options = {}) {
   });
 
   app.post('/api/matches/:id/handover', async (req, res) => {
-    const code = req.body?.code;
+    if (!validMatchId(req.params.id)) fail(404, 'Pickup unavailable.');
+    const { code } = validateBody(req.body, ['code']);
     if (typeof code !== 'string' || !/^\d{6}$/.test(code))
       fail(400, 'Enter the six-digit pickup code.');
     const result = await store.update(req.scope, (state) => {
@@ -725,11 +504,7 @@ export function createApp(options = {}) {
     res.status(result.match ? 200 : 422).json(result);
   });
 
-  app.use('/api', (_req, _res, next) =>
-    next(
-      Object.assign(new Error('That action was not found.'), { status: 404 }),
-    ),
-  );
+  app.use('/api', () => fail(404, 'That action was not found.'));
   app.use(compression());
   app.get(['/', '/index.html'], (_req, res) => {
     res.set('Cache-Control', 'no-cache').type('html').send(homePage);
@@ -743,14 +518,9 @@ export function createApp(options = {}) {
     }),
   );
   app.use((error, _req, res, _next) => {
-    const status = error.status ?? 500;
-    if (status >= 500) console.error(error.message);
-    const message =
-      status === 413
-        ? 'The upload is too large. Use an image under 2 MB.'
-        : status === 500
-          ? 'Something went wrong. Please try again.'
-          : error.message;
+    const { status, message } = errorResponse(error);
+    if (status === 500)
+      log('ERROR', 'Unhandled request error', { type: error.name });
     res.status(status).json({ error: message });
   });
   return app;
@@ -767,7 +537,31 @@ if (
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   const port = Number(process.env.PORT ?? 3000);
-  createApp().listen(port, '0.0.0.0', () =>
-    console.log('CampusClaim listening on port ' + port),
+  const server = createApp().listen(port, '0.0.0.0', () =>
+    log('INFO', 'CampusClaim listening', { port }),
   );
+  // Cloud Run sends SIGTERM before it stops routing traffic to this
+  // instance and gives a short grace period before SIGKILL. Without a
+  // handler, Node's default action is to die immediately, which can cut
+  // off an in-flight request or a Firestore write mid-transaction.
+  let shuttingDown = false;
+  function shutdown(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    log('INFO', 'Shutting down gracefully', { signal });
+    const forced = setTimeout(() => {
+      log('ERROR', 'Graceful shutdown timed out; forcing exit');
+      process.exit(1);
+    }, 9_000);
+    forced.unref();
+    server.close((error) => {
+      if (error) {
+        log('ERROR', 'Error while closing server', { error: error.message });
+        return process.exit(1);
+      }
+      process.exit(0);
+    });
+  }
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }

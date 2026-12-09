@@ -8,11 +8,18 @@ Open the `hacktoskill` folder as a workspace. Run the following in its terminal 
 
 ```sh
 npm ci
+npm run build
 npm test
 npm start
 ```
 
 Open the app on port 3000. Local reports and session keys stay in the ignored `.data/` directory. To enable Gemini locally, copy `.env.example` to `.env` and set `GEMINI_API_KEY`. Vertex AI and Firestore use Application Default Credentials when `CAMPUSCLAIM_GCP_PROJECT` is configured. Without credentials or when Gemini is unavailable, the app labels results **Local signals**.
+
+## Browser smoke tests
+
+Run `npx playwright install chromium` once, then `npm run test:e2e`. Set `CHROMIUM_PATH` to use an installed Chromium. The suite launches a disposable local app unless `CAMPUSCLAIM_URL` is set, in which case it exercises the deployed app using an isolated demo session.
+
+Request validation is in `lib/http.js`, matching orchestration is in `lib/scan.js`, and UI rendering and motion are in `public/components.js` and `public/motion.js`. Local state defaults to `.data/`. Production storage and credentials are configured through the host.
 
 ## One-minute demo
 
@@ -40,15 +47,15 @@ Before submission, open the printed Cloud Run URL in a signed-out browser. Run t
 
 Import the GitHub repository as an Express project. In the Vercel project settings, connect the Git repository and use `main` as the production branch. Future pushes to `main` will deploy production.
 
-Configure these variables in Vercel before deploying. Store credentials only in encrypted project environment settings.
+For Vercel-native storage, connect a **private** Vercel Blob store to the project and set these production variables. Store credentials only in encrypted project settings.
 
 | Variable | Value |
 | --- | --- |
-| `CAMPUSCLAIM_GCP_PROJECT` | Google Cloud project with a default Firestore Native database |
-| `GOOGLE_CLOUD_CREDENTIALS_JSON` | Service account JSON with access to Firestore and Vertex AI |
+| `BLOB_READ_WRITE_TOKEN` | Set by the private Blob store connection |
 | `SESSION_SECRET` | Random stable string of at least 32 bytes, unique to this deployment |
+| `GEMINI_API_KEY` | Optional. Enables Gemini for image and text comparison. Without it, the app labels matches **Local signals**. |
 
-The service account needs `roles/datastore.user` and `roles/aiplatform.user` in the configured project. Enable the Firestore and Vertex AI APIs there. Vercel uses Firestore for reports and photos across function instances. Keep the signing secret stable because it protects existing ownership checks and browser sessions.
+To use Firestore instead of Blob, set `CAMPUSCLAIM_GCP_PROJECT` and `GOOGLE_CLOUD_CREDENTIALS_JSON` for a project with a default Firestore Native database. The service account needs `roles/datastore.user` and `roles/aiplatform.user`. Enable the Firestore and Vertex AI APIs in that project. Keep the signing secret stable because it protects ownership checks and browser sessions.
 
 After deployment, check `/healthz` and run the guided demo on the public URL. Use the separate Cloud Run deployment for the official PromptWars submission.
 
