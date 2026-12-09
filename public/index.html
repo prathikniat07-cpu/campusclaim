@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f7f7fc" />
+    <title>CampusClaim · Campus Lost & Found</title>
+    <meta
+      name="description"
+      content="Match lost campus items, verify ownership privately and coordinate a secure pickup."
+    />
+    <link rel="icon" href="/assets/brand.svg?v=3" type="image/svg+xml" />
+    <!-- dashboard-startup -->
+    <link rel="stylesheet" href="/styles.css?v=4" data-inline />
+    <script type="module" src="/app.js?v=4"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <div class="shell">
+      <aside class="sidebar" id="sidebar" aria-label="Workspace navigation">
+        <a class="brand" href="#overview">
+          <img src="/assets/brand.svg?v=3" width="38" height="38" alt="" />
+          <span
+            ><strong>CampusClaim</strong
+            ><small>Campus Lost & Found</small></span
+          >
+        </a>
+        <div class="workspace">
+          <span class="campus-icon" aria-hidden="true">A</span>
+          <span
+            ><strong>Aurora Campus</strong
+            ><small>Bhongir, Telangana</small></span
+          >
+        </div>
+        <p class="nav-label">WORKSPACE</p>
+        <nav id="main-nav" aria-label="Workspace pages">
+          <a
+            class="nav-link selected"
+            href="#overview"
+            aria-current="page"
+            data-icon="layout-dashboard"
+            ><span>Overview</span></a
+          >
+          <a class="nav-link" href="#reports" data-icon="clipboard-list"
+            ><span>Item reports</span></a
+          >
+          <a class="nav-link" href="#matches" data-icon="scan-line"
+            ><span>Matches</span></a
+          >
+          <a class="nav-link" href="#inbox" data-icon="bell"
+            ><span>Inbox</span></a
+          >
+        </nav>
+        <div class="sidebar-end">
+          <button
+            class="mode-widget"
+            data-action="workspace"
+            aria-haspopup="dialog"
+          >
+            <span class="side-icon" data-icon="flask-conical"></span>
+            <span
+              ><strong id="workspace-mode">Demo workspace</strong
+              ><small id="workspace-hint"
+                >Explore with sample reports</small
+              ></span
+            >
+            <span class="widget-arrow" data-icon="chevron-right"></span>
+          </button>
+          <div class="sidebar-footer">
+            <span class="status-dot"></span> Campus Lost &amp; Found desk
+          </div>
+        </div>
+      </aside>
+
+      <main id="main" tabindex="-1">
+        <header class="topbar">
+          <div class="crumbs">
+            <button
+              class="icon-button mobile-menu"
+              data-action="menu"
+              aria-label="Toggle navigation"
+              aria-controls="sidebar"
+              aria-expanded="false"
+              data-icon="menu"
+            ></button>
+            <span class="crumb-root">Workspace</span
+            ><span class="crumb-arrow" data-icon="chevron-right"></span>
+            <strong id="crumb">Overview</strong>
+          </div>
+          <div class="top-actions">
+            <button
+              id="top-inbox"
+              class="icon-button top-inbox"
+              data-nav="inbox"
+              aria-label="Open inbox"
+              data-icon="bell"
+            ></button>
+            <span class="top-divider" aria-hidden="true"></span>
+            <button class="button primary top-report" data-action="report">
+              <span data-icon="plus"></span><span>New report</span>
+            </button>
+          </div>
+        </header>
+        <div class="content">
+          <div id="landing-hero">
+            <div class="page-heading">
+              <div>
+                <h1>Overview</h1>
+                <p>Report an item, review a match, or arrange a pickup.</p>
+              </div>
+              <button
+                class="button ghost demo-button"
+                data-action="demo"
+                id="hero-demo"
+              >
+                <span data-icon="flask-conical"></span>Run demo
+              </button>
+            </div>
+            <section class="hero" aria-labelledby="hero-title">
+              <div class="hero-grid" aria-hidden="true"></div>
+              <div class="radar" aria-hidden="true">
+                <div class="radar-scene">
+                  <div class="radar-plane">
+                    <span class="radar-sweep"></span>
+                    <span class="ring ring-one"></span
+                    ><span class="ring ring-two"></span
+                    ><span class="ring ring-three"></span>
+                    <span class="radar-line radar-h"></span
+                    ><span class="radar-line radar-v"></span>
+                    <span class="radar-node node-one"></span
+                    ><span class="radar-node node-two"></span
+                    ><span class="radar-node node-three"></span>
+                  </div>
+                  <span class="radar-core" data-icon="backpack"></span>
+                  <span class="radar-check" data-icon="check"></span>
+                </div>
+              </div>
+              <div class="hero-copy">
+                <span class="hero-label"
+                  ><span data-icon="sparkles"></span> SMART MATCHING</span
+                >
+                <h2 id="hero-title">Lost something<br />on campus?</h2>
+                <p>
+                  We compare photos, descriptions, times, and locations to help
+                  you find it.
+                </p>
+                <div class="hero-actions">
+                  <button class="button hero-primary" data-action="lost">
+                    <span data-icon="search"></span>Report lost item
+                  </button>
+                  <button class="button hero-secondary" data-action="found">
+                    <span data-icon="package"></span>Report found item
+                  </button>
+                </div>
+              </div>
+            </section>
+          </div>
+          <div id="content" aria-busy="true">
+            <p class="loading" role="status">Connecting to your workspace…</p>
+          </div>
+        </div>
+      </main>
+    </div>
+    <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>

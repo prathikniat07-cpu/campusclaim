@@ -1,0 +1,9 @@
+.data/
+.env
+.env.*
+.git/
+.gcloudignore
+Dockerfile
+deploy.sh
+test/
+coverage/
