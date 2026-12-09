@@ -23,6 +23,7 @@ const stop = new Set([
   'with',
 ]);
 const hour = 3_600_000;
+export const suggestionThreshold = 48;
 
 export function normalize(value) {
   return value
@@ -195,6 +196,20 @@ export function compare(lost, found, model = null) {
     score,
     method: model ? 'Gemini' : 'Local signals',
     caution: Boolean(model?.caution),
+    signals: {
+      location: sameLocation
+        ? 'Same campus location'
+        : 'Different campus locations',
+      time:
+        hours < 1
+          ? Math.max(1, Math.round(hours * 60)) + ' min apart'
+          : Math.round(hours) + ' hr apart',
+      item:
+        model?.summary ||
+        (common.length
+          ? 'Shared details: ' + common.slice(0, 4).join(', ')
+          : 'No shared description terms'),
+    },
     evidence: [
       sameLocation ? 'Same campus location' : 'Different campus locations',
       ...(!sameCategory

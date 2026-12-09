@@ -13,6 +13,7 @@ import {
   sectionHeading,
 } from './components.js';
 import { initMotion } from './motion.js';
+import { candidateComparison, recoveryProgress } from './review.js';
 
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const content = $('#content');
@@ -154,7 +155,10 @@ function overview() {
     (match) => match.status === 'recovered',
   ).length;
   const leading =
-    open[0] ?? data.matches.find((match) => match.status !== 'unavailable');
+    open[0] ??
+    data.matches.find((match) =>
+      ['verified', 'recovered'].includes(match.status),
+    );
   return `<section aria-label="Workspace statistics" class="stats">
       ${stat('search', 'purple', lost, 'Open lost reports')}
       ${stat('package', 'blue', found, 'Open found reports')}
@@ -201,14 +205,36 @@ function filteredRows() {
   );
 }
 
+function relatedCandidates(lostId) {
+  return data.matches.filter(
+    (match) =>
+      match.lost.id === lostId &&
+      ['suggested', 'screened'].includes(match.status),
+  );
+}
+
+function compareButton(lostId) {
+  if (relatedCandidates(lostId).length < 2) return '';
+  return `<button class="button ghost" data-compare="${html(lostId)}">${icon('scan-line')} Compare candidates</button>`;
+}
+
 function matchesPage() {
-  return `<div class="page-heading"><div><h1>Matches</h1><p>Compare the evidence and verify ownership before pickup.</p></div></div>
-    <div class="matches-grid">${data.matches.length ? data.matches.map(matchCard).join('') : empty('scan-line', 'No matches yet', 'Matching runs automatically as lost and found reports arrive.')}</div>`;
+  const shown = data.matches.filter((match) => match.status !== 'screened');
+  const comparable = shown.find(
+    (match) =>
+      match.status === 'suggested' &&
+      relatedCandidates(match.lost.id).length > 1,
+  );
+  return `<div class="page-heading"><div><h1>Matches</h1><p>Compare the evidence and verify ownership before pickup.</p></div>
+    ${comparable ? compareButton(comparable.lost.id) : ''}</div>
+    <div class="matches-grid">${shown.length ? shown.map(matchCard).join('') : empty('scan-line', 'No matches yet', 'Matching runs automatically as lost and found reports arrive.')}</div>`;
 }
 
 function inboxPage() {
   const messages = data.matches
-    .filter((match) => match.status !== 'unavailable')
+    .filter((match) =>
+      ['suggested', 'verified', 'recovered'].includes(match.status),
+    )
     .sort((a, b) => b.created.localeCompare(a.created));
   return `<div class="page-heading"><div><h1>Inbox</h1><p>Match suggestions and pickup updates for your reports.</p></div>
     ${messages.some((match) => !match.read && match.lost.mine) ? '<button class="button ghost" data-action="read">' + icon('check') + ' Mark all read</button>' : ''}</div>
@@ -264,10 +290,12 @@ function navigate() {
 }
 
 function modal(title, kicker, body, extraClass = '') {
+  const wasOpen = dialog.open;
   dialog.className = extraClass;
-  dialog.innerHTML = `<div class="dialog-inner"><div class="dialog-header"><div><p>${html(kicker)}</p><h2 id="dialog-title">${html(title)}</h2></div>
+  dialog.innerHTML = `<div class="dialog-inner"><div class="dialog-header"><div><p>${html(kicker)}</p><h2 id="dialog-title" tabindex="-1">${html(title)}</h2></div>
     <button class="icon-button" data-action="close" aria-label="Close dialog">${icon('x')}</button></div>${body}</div>`;
-  if (!dialog.open) dialog.showModal();
+  if (wasOpen) $('#dialog-title', dialog).focus();
+  else dialog.showModal();
 }
 
 function formError(form, message) {
@@ -345,6 +373,7 @@ function matchDialog(match) {
     match.found.title,
     'MATCH DETAILS',
     `
+    ${recoveryProgress(match)}
     <div class="match-comparison">
       ${[match.lost, match.found]
         .map(
@@ -374,11 +403,29 @@ function matchDialog(match) {
       </form>`
         : ''
     }
+    ${match.status === 'screened' ? '<p class="info-line">' + icon('shield-check') + ' This candidate scored below the suggestion threshold, so ownership verification is locked.</p>' : ''}
+    ${['suggested', 'screened'].includes(match.status) ? `<div class="dialog-actions">${compareButton(match.lost.id)}</div>` : ''}
     ${match.status === 'unavailable' ? '<p class="info-line">' + icon('lock-keyhole') + ' This item or lost report already has a verified claim.</p>' : ''}
     ${
       match.status === 'verified'
-        ? `<section class="pickup"><h3>${icon('circle-check')} Ownership verified</h3><p>Bring the pickup code to <strong>${html(match.pickup)}</strong>.</p>
-      ${match.code ? `<div class="pickup-code"><span>Pickup code</span><strong>${html(match.code)}</strong></div>` : '<p>Ask the claimant to show their six-digit pickup code.</p>'}
+        ? `<section class="pickup"><h3>${icon('circle-check')} Ownership verified</h3><p>Pickup at <strong>${html(match.pickup)}</strong>.</p>
+      ${
+        match.pickupCodeExpired
+          ? '<p>The pickup code expired. ' +
+            (match.lost.mine
+              ? 'Generate a new code before pickup.'
+              : 'Ask the claimant to generate a new code.') +
+            '</p>'
+          : match.code
+            ? `<div class="pickup-code"><span>Pickup code</span><strong>${html(match.code)}</strong></div>`
+            : '<p>Ask the claimant to show their six-digit pickup code.</p>'
+      }
+      ${match.pickupExpiresAt && !match.pickupCodeExpired ? `<p>Valid until ${displayTime(match.pickupExpiresAt)} IST.</p>` : ''}
+      ${
+        match.pickupCodeExpired && match.lost.mine
+          ? '<form id="pickup-code-form"><p class="form-error" role="alert" hidden></p><div class="dialog-actions"><button type="submit" class="button ghost">Generate new pickup code</button></div></form>'
+          : ''
+      }
       </section>
       ${
         match.canHandover
@@ -451,7 +498,8 @@ function photoData(file) {
 document.addEventListener('click', async (event) => {
   const button = event.target.closest('button');
   if (!button || button.disabled) return;
-  const { action, nav, filter, match, report, mode, scan } = button.dataset;
+  const { action, nav, filter, match, report, mode, scan, compare } =
+    button.dataset;
   if (nav) location.hash = nav;
   if (filter) {
     reportFilter = filter;
@@ -463,6 +511,16 @@ document.addEventListener('click', async (event) => {
     $('#filtered-reports').innerHTML = filteredRows();
   }
   if (match) matchDialog(data.matches.find((entry) => entry.id === match));
+  if (compare) {
+    const candidates = relatedCandidates(compare);
+    if (candidates.length > 1)
+      modal(
+        'Compare candidates',
+        candidates[0].lost.title,
+        candidateComparison(candidates),
+        'comparison-dialog',
+      );
+  }
   if (report) reportDialog(data.reports.find((entry) => entry.id === report));
   if (mode) {
     dialog.close();
@@ -607,6 +665,15 @@ dialog.addEventListener('submit', async (event) => {
       matchDialog(result.match);
       await refresh();
       toast('Ownership verified. Pickup details unlocked.');
+    }
+    if (form.id === 'pickup-code-form') {
+      const result = await api(
+        'matches/' + encodeURIComponent(activeMatch.id) + '/pickup-code',
+        {},
+      );
+      matchDialog(result.match);
+      await refresh();
+      toast('New pickup code available.');
     }
     if (form.id === 'handover-form') {
       const result = await api(

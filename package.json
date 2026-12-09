@@ -10,7 +10,8 @@
     "start": "node --env-file-if-exists=.env server.js",
     "test": "node --test test/*.test.js",
     "build": "node scripts/build.js",
-    "test:e2e": "node test/browser-smoke.js"
+    "test:e2e": "node test/browser-smoke.js",
+    "test:deployment": "node scripts/verify-deployment.js"
   },
   "dependencies": {
     "@google-cloud/firestore": "^8.0.0",

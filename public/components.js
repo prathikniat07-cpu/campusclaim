@@ -11,6 +11,7 @@ export const statuses = {
   verified: 'Pickup ready',
   recovered: 'Recovered',
   unavailable: 'Claimed elsewhere',
+  screened: 'Below suggestion threshold',
 };
 export const html = (value) =>
   String(value ?? '').replace(
@@ -83,7 +84,7 @@ export function reportRows(reports) {
 export function matchCard(match) {
   return `<article class="match-card">
     <div class="match-image">${picture(match.found)}
-      <span class="score-badge">${icon('sparkles')}${match.score}% match</span>
+      <span class="score-badge">${icon('sparkles')}${match.score}/100</span>
     </div>
     <div class="match-info">
       <div class="match-top">${badge(statuses[match.status], match.status === 'verified' || match.status === 'recovered' ? 'green' : 'purple')}${match.caution ? badge('Needs a closer look', 'caution') : ''}</div>

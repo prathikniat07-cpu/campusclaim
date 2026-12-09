@@ -53,9 +53,21 @@ async function checkDesktop(browser, url) {
   await page.getByRole('button', { name: 'Run demo' }).click();
   await page.getByRole('button', { name: 'Start fresh demo' }).click();
   await page.waitForURL('**/#matches');
-  const suggestions = page.getByRole('button', { name: 'Review match' });
-  assert.equal(await suggestions.count(), 2);
-  await suggestions.first().click();
+  await page.getByRole('button', { name: 'Compare candidates' }).click();
+  const comparison = page.getByRole('dialog');
+  await comparison
+    .getByRole('heading', { name: 'Compare candidates' })
+    .waitFor();
+  assert.equal(await comparison.locator('.candidate').count(), 2);
+  assert.equal(await comparison.locator('.candidate img').count(), 2);
+  await checkAccessibility(page, 'Candidate comparison accessibility');
+  await comparison
+    .getByRole('button', { name: /Review .* at Central Library/ })
+    .click();
+  assert.equal(
+    await page.locator('.recovery-progress [aria-current="step"]').innerText(),
+    'Ownership verified\nNext step',
+  );
   await checkAccessibility(page, 'Ownership dialog accessibility');
   const answer = page.getByLabel('What is attached to the inner key loop?');
   await answer.fill('silver coin');

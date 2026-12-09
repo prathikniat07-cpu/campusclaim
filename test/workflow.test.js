@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { createApp } from '../server.js';
+import { createScanner } from '../lib/scan.js';
 import { compare, normalize, shortlist } from '../matching.js';
 
 const photo =
@@ -15,9 +16,12 @@ const photo =
     await readFile(new URL('../public/assets/backpack.webp', import.meta.url))
   ).toString('base64');
 
-async function useServer(t, gemini) {
+async function useServer(t, gemini, options = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'campusclaim-test-'));
-  const server = createApp({ directory, gemini }).listen(0, '127.0.0.1');
+  const server = createApp({ directory, gemini, ...options }).listen(
+    0,
+    '127.0.0.1',
+  );
   await once(server, 'listening');
   t.after(async () => {
     await new Promise((resolve) => server.close(resolve));
@@ -425,4 +429,144 @@ test('an upload whose declared format differs from its actual bytes is rejected'
     item('lost', { photo: photo.replace('image/webp', 'image/png') }),
   );
   assert.equal(result.status, 400);
+});
+
+test('screened lookalike remains explainable in the demo and cannot be claimed', async (t) => {
+  const browser = await useServer(t, async (_lost, found) => ({
+    similarity: found.location === 'Central Library' ? 95 : 10,
+    summary:
+      found.location === 'Central Library'
+        ? 'Matching green zipper pulls.'
+        : 'Zipper colors differ.',
+  }));
+  const client = browser();
+  await client('dashboard');
+  assert.equal((await client('demo', {})).status, 200);
+  const { data } = await client('dashboard');
+  const library = data.matches.find(
+    (match) => match.found.location === 'Central Library',
+  );
+  const sports = data.matches.find(
+    (match) => match.found.location === 'Sports Complex',
+  );
+  assert.equal(library.status, 'suggested');
+  assert.equal(sports.status, 'screened');
+  assert.equal(sports.read, true);
+  assert.equal(sports.question, undefined);
+  assert.equal(sports.signals.item, 'Zipper colors differ.');
+  assert.equal(
+    (await client('matches/' + sports.id + '/verify', { answer: 'orbit' }))
+      .status,
+    409,
+  );
+});
+
+test('live low-confidence pairs stay private and do not rerun Gemini on rescan', async (t) => {
+  let providerCalls = 0;
+  const browser = await useServer(t, async () => {
+    providerCalls++;
+    return { similarity: 8, summary: 'Different hardware.', caution: true };
+  });
+  const lostClient = browser('live');
+  const finder = browser('live');
+  await lostClient('dashboard');
+  await finder('dashboard');
+  const lost = await lostClient('reports', item('lost'));
+  await finder('reports', item('found'));
+  assert.equal((await lostClient('dashboard')).data.matches.length, 0);
+  assert.equal(providerCalls, 1);
+  await lostClient('reports/' + lost.data.report.id + '/scan', {});
+  assert.equal(providerCalls, 1);
+});
+
+test('only the claimant can renew an expired pickup code and the used code disappears', async (t) => {
+  let now = Date.now();
+  const browser = await useServer(t, null, { now: () => now });
+  const owner = browser('live');
+  const finder = browser('live');
+  await owner('dashboard');
+  await finder('dashboard');
+  await owner('reports', item('lost'));
+  await finder('reports', item('found'));
+  const match = (await owner('dashboard')).data.matches[0];
+  const route = 'matches/' + match.id;
+  const verified = (
+    await owner(route + '/verify', { answer: 'red astronaut keychain' })
+  ).data.match;
+  assert(verified.verifiedAt);
+  const firstCode = verified.code;
+  assert(firstCode);
+  assert.equal((await finder(route + '/pickup-code', {})).status, 404);
+  now += 24 * 60 * 60 * 1000;
+  assert.equal(
+    (await finder(route + '/handover', { code: firstCode })).status,
+    409,
+  );
+  const expired = (await owner('dashboard')).data.matches[0];
+  assert.equal(expired.pickupCodeExpired, true);
+  assert.equal(expired.code, undefined);
+  const renewed = (await owner(route + '/pickup-code', {})).data.match;
+  assert.notEqual(renewed.code, firstCode);
+  assert.equal(
+    (await finder(route + '/handover', { code: firstCode })).status,
+    422,
+  );
+  assert.equal(
+    (await finder(route + '/handover', { code: renewed.code })).status,
+    200,
+  );
+  const recovered = (await owner('dashboard')).data.matches[0];
+  assert.equal(recovered.status, 'recovered');
+  assert(recovered.recoveredAt);
+  assert.equal(recovered.code, undefined);
+  assert.equal(
+    (await finder(route + '/handover', { code: renewed.code })).status,
+    200,
+  );
+});
+
+test('a scan caps model calls at three and fetches the common photo only once', async () => {
+  const features = { rows: Array(8).fill(0), color: Array(6).fill(0) };
+  const lost = {
+    ...item('lost'),
+    id: 'lost',
+    owner: 'reporter',
+    created: '1',
+    features,
+  };
+  const found = Array.from({ length: 5 }, (_, index) => ({
+    ...item('found'),
+    id: 'found-' + index,
+    owner: 'finder',
+    created: '1',
+    features,
+  }));
+  const state = {
+    reports: Object.fromEntries(
+      [lost, ...found].map((report) => [report.id, report]),
+    ),
+    matches: {},
+  };
+  const photoIds = [];
+  let comparisons = 0;
+  const scan = createScanner({
+    store: {
+      photo(_scope, id) {
+        photoIds.push(id);
+        return Promise.resolve(Buffer.from(id));
+      },
+      update(_scope, write) {
+        return Promise.resolve(write(state));
+      },
+    },
+    gemini: async () => {
+      comparisons++;
+      return { similarity: 90, summary: 'Matching zipper pulls.' };
+    },
+    onFallback: () => assert.fail('Unexpected fallback'),
+  });
+  assert.equal(await scan('live', lost, state), 3);
+  assert.equal(comparisons, 3);
+  assert.equal(photoIds.length, 4);
+  assert.equal(photoIds.filter((id) => id === 'lost').length, 1);
 });

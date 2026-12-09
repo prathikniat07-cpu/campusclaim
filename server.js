@@ -3,7 +3,6 @@ import compression from 'compression';
 import {
   createHmac,
   randomBytes,
-  randomInt,
   randomUUID,
   timingSafeEqual,
 } from 'node:crypto';
@@ -31,6 +30,7 @@ import {
 import { createScanner } from './lib/scan.js';
 import { createDemoFixtures } from './lib/fixtures.js';
 import { matchView, reportView } from './lib/views.js';
+import { issuePickup, pickupExpired } from './lib/pickup.js';
 import {
   answerKey,
   createGemini,
@@ -122,6 +122,7 @@ function googleCredentials() {
 }
 
 export function createApp(options = {}) {
+  const now = options.now ?? Date.now;
   const directory =
     options.directory ?? resolve(process.env.DATA_DIR ?? '.data');
   const project = process.env.CAMPUSCLAIM_GCP_PROJECT;
@@ -257,11 +258,12 @@ export function createApp(options = {}) {
     const matches = Object.values(state.matches)
       .filter(
         (match) =>
-          state.reports[match.lost].owner === req.owner ||
+          (state.reports[match.lost].owner === req.owner &&
+            (match.status !== 'screened' || mode(req) === 'demo')) ||
           (state.reports[match.found].owner === req.owner &&
             ['verified', 'recovered'].includes(match.status)),
       )
-      .map((match) => matchView(match, state, req))
+      .map((match) => matchView(match, state, req, now()))
       .sort((a, b) => b.score - a.score);
     res.json({
       reports,
@@ -285,6 +287,7 @@ export function createApp(options = {}) {
     const involved = Object.values(state.matches).some(
       (match) =>
         (match.found === report.id &&
+          match.status !== 'screened' &&
           state.reports[match.lost].owner === req.owner) ||
         (match.lost === report.id &&
           ['verified', 'recovered'].includes(match.status) &&
@@ -446,7 +449,9 @@ export function createApp(options = {}) {
       const found = state.reports[match?.found];
       if (lost?.owner !== req.owner || !found) fail(404, 'Match unavailable.');
       if (match.status === 'verified' || match.status === 'recovered')
-        return { match: matchView(match, state, req) };
+        return { match: matchView(match, state, req, now()) };
+      if (match.status !== 'suggested')
+        fail(409, 'This comparison did not qualify for a claim.');
       if (lost.reserved || found.reserved)
         fail(409, 'This item already has a verified claim.');
       found.verification ??= {};
@@ -467,13 +472,27 @@ export function createApp(options = {}) {
       )
         return { remaining: 3 - match.attempts };
       match.status = 'verified';
-      match.code = String(randomInt(100000, 1000000));
-      match.handoverAttempts = 0;
+      match.verifiedAt = iso(now());
+      issuePickup(match, now());
       lost.reserved = match.id;
       found.reserved = match.id;
-      return { match: matchView(match, state, req) };
+      return { match: matchView(match, state, req, now()) };
     });
     return res.status(result.match ? 200 : 422).json(result);
+  });
+
+  app.post('/api/matches/:id/pickup-code', async (req, res) => {
+    validateBody(req.body);
+    if (!validMatchId(req.params.id)) fail(404, 'Pickup unavailable.');
+    const matchViewResult = await store.update(req.scope, (state) => {
+      const match = state.matches[req.params.id];
+      const lost = state.reports[match?.lost];
+      if (lost?.owner !== req.owner || match.status !== 'verified')
+        fail(404, 'Pickup unavailable.');
+      if (pickupExpired(match, now())) issuePickup(match, now());
+      return matchView(match, state, req, now());
+    });
+    res.json({ match: matchViewResult });
   });
 
   app.post('/api/matches/:id/handover', async (req, res) => {
@@ -489,17 +508,24 @@ export function createApp(options = {}) {
         found &&
         (found.owner === req.owner ||
           (mode(req) === 'demo' && lost.owner === req.owner));
-      if (!allowed || !match.code) fail(404, 'Pickup unavailable.');
+      if (!allowed) fail(404, 'Pickup unavailable.');
       if (match.status === 'recovered')
-        return { match: matchView(match, state, req) };
+        return { match: matchView(match, state, req, now()) };
+      if (match.status !== 'verified' || !match.code)
+        fail(404, 'Pickup unavailable.');
+      if (pickupExpired(match, now()))
+        fail(409, 'The pickup code expired. Ask the claimant to refresh it.');
       if (match.handoverAttempts >= 5)
         fail(429, 'Too many pickup code attempts. Contact the campus desk.');
       match.handoverAttempts++;
       if (!equals(match.code, code))
         return { error: 'That pickup code didn’t match.' };
       match.status = 'recovered';
+      match.recoveredAt = iso(now());
+      delete match.code;
+      delete match.codeExpiresAt;
       found.recovered = lost.recovered = true;
-      return { match: matchView(match, state, req) };
+      return { match: matchView(match, state, req, now()) };
     });
     res.status(result.match ? 200 : 422).json(result);
   });

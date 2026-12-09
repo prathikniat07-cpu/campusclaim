@@ -21,10 +21,26 @@ Run `npx playwright install chromium` once, then `npm run test:e2e`. Set `CHROMI
 
 Request validation is in `lib/http.js`, matching orchestration is in `lib/scan.js`, and UI rendering and motion are in `public/components.js` and `public/motion.js`. Local state defaults to `.data/`. Production storage and credentials are configured through the host.
 
+## Automated evaluation
+
+Run `npm run build`, `npm test`, and `npm audit --omit=dev` from a clean install. To verify a public deployment without a browser install, run `npm run test:deployment -- https://YOUR-APP --require-gemini`. The command exercises an isolated demo case, asserts the model and recovery outcomes, and prints structured JSON.
+
+| Criterion | Evidence |
+| --- | --- |
+| Code quality | [Request policies](lib/http.js), [matching workflow](lib/scan.js), [recovery rules](lib/pickup.js), [review components](public/review.js) |
+| Security | [API tests](test/workflow.test.js) cover upload validation, private photos, clue verification, expiry, and replay. Signed browser sessions isolate claims. |
+| Efficiency | [Matching](matching.js) scores each shortlist candidate once and [scan orchestration](lib/scan.js) limits each pass to three model comparisons and remembers rejected pairs privately. |
+| Testing | [Labeled scoring cases](test/matching-accuracy.test.js), [API tests](test/workflow.test.js), [browser smoke and automated accessibility checks](test/browser-smoke.js), [public deployment verification](scripts/verify-deployment.js) |
+| Accessibility | Semantic forms and dialogs, keyboard interaction, text labels for progress, responsive comparisons, and reduced-motion support. |
+| Alignment | Reports are matched automatically, the inbox notifies the claimant, a private answer unlocks pickup, and a one-time code closes the handover. |
+| Google services | Gemini scores photo and description evidence. [Cloud Run deployment](deploy.sh) provisions access to Firestore, Vertex AI, and Secret Manager in a configured Google Cloud project. |
+
+Match scores are ranking estimates. The labeled tests check expected ordering and the suggestion threshold, including ambiguous lookalikes.
+
 ## One-minute demo
 
 1. Open **Run demo** and select **Start fresh demo**. This submits a sample lost backpack report to the real matcher against two similar found reports.
-2. Open the highest-ranked result. Compare its campus location, timestamp and visual or descriptive evidence with the alternative.
+2. Select **Compare candidates**. Compare the location, timing, item evidence and ranking scores. Open the Central Library result.
 3. Enter `silver coin`. Show that pickup details stay locked. Then enter `red astronaut keychain`.
 4. Show the unlocked **Library Reception** and pickup code. Enter that code under **Simulate staff handover** to close the item.
 5. Open **Inbox** or **Overview** to show the recovered status.

@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { compare, photoFeatures } from '../matching.js';
+import { compare, photoFeatures, suggestionThreshold } from '../matching.js';
 
 const assetDir = new URL('../public/assets/', import.meta.url);
 async function photo(name) {
@@ -23,7 +23,7 @@ const [backpack, backpackLost, keys] = await Promise.all(
 
 const now = Date.now();
 const minutesAgo = (n) => new Date(now - n * 60_000).toISOString();
-const threshold = 48; // kept in sync with the cutoff in server.js scan()
+const threshold = suggestionThreshold;
 
 const report = (overrides) => ({
   title: 'Item',
@@ -182,9 +182,13 @@ test('matching accuracy: labeled set is fully separated at the production thresh
     .filter((c) => !c.expectMatch)
     .map((c) => c.score);
   const accuracy =
-    scored.filter((c) => (c.score >= threshold) === c.expectMatch).length /
+    scored.filter((c) => c.score >= threshold === c.expectMatch).length /
     scored.length;
-  assert.equal(accuracy, 1, 'every labeled case must land on the correct side of the threshold');
+  assert.equal(
+    accuracy,
+    1,
+    'every labeled case must land on the correct side of the threshold',
+  );
   assert(
     Math.min(...matchScores) > Math.max(...nonMatchScores),
     'true matches should outscore every mismatch, not just clear the threshold',
