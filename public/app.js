@@ -589,10 +589,10 @@ dialog.addEventListener('submit', async (event) => {
         photo: await photoData(input.photo),
       };
       const result = await api('reports', payload);
-      dialog.close();
       await refresh();
       location.hash =
         result.added && payload.type === 'lost' ? 'matches' : 'reports';
+      dialog.close();
       toast(
         result.added
           ? 'Report submitted. Matching items were found.'
@@ -619,9 +619,9 @@ dialog.addEventListener('submit', async (event) => {
     }
     if (form.id === 'demo-form') {
       await api('demo', {});
-      dialog.close();
       await refresh();
       location.hash = 'matches';
+      dialog.close();
       toast('Demo scan complete. Review the top backpack match.');
     }
   } catch (error) {

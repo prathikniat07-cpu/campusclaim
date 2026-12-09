@@ -95,9 +95,14 @@ async function checkDesktop(browser, url) {
   );
   await page.getByAltText('Photo preview').waitFor();
   await page.getByRole('button', { name: 'Submit report' }).click();
+  await page.waitForURL(/#(?:reports|matches)$/);
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
   await page.getByRole('link', { name: 'Item reports', exact: true }).click();
   await page.getByRole('searchbox').fill('Smoke test backpack');
+  await page
+    .locator('.report-row')
+    .filter({ hasText: 'Smoke test backpack' })
+    .waitFor();
   assert.equal(await page.locator('.report-row').count(), 1);
   const photo = page.locator('.report-row img');
   await photo.waitFor();
